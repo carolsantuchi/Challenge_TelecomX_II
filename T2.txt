@@ -1,0 +1,137 @@
+# Importações essenciais
+import requests
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix, classification_report
+
+from imblearn.over_sampling import SMOTE
+
+# -------------------------
+# ETL - Leitura e limpeza
+# -------------------------
+url = 'https://raw.githubusercontent.com/ingridcristh/challenge2-data-science/refs/heads/main/TelecomX_Data.json'
+data = requests.get(url).json()
+df = pd.json_normalize(data, sep='_')
+
+# Limpeza básica
+df.drop('customerID', axis=1, inplace=True)
+df = df[df['Churn'] != ''].copy()
+df['account_Charges_Total'] = pd.to_numeric(df['account_Charges_Total'], errors='coerce').fillna(0)
+
+# -------------------------
+# Encoding
+# -------------------------
+binary_cols = ['Churn','customer_gender','customer_Partner','customer_Dependents','phone_PhoneService','account_PaperlessBilling']
+df[binary_cols] = df[binary_cols].replace({'Yes':1,'No':0,'Female':1,'Male':0})
+
+categorical_cols = ['phone_MultipleLines','internet_InternetService','internet_OnlineSecurity','internet_OnlineBackup',
+                    'internet_DeviceProtection','internet_TechSupport','internet_StreamingTV','internet_StreamingMovies',
+                    'account_Contract','account_PaymentMethod']
+
+df_encoded = pd.get_dummies(df, columns=categorical_cols, dtype=int)
+
+# -------------------------
+# Proporção de Churn
+# -------------------------
+churn_counts = df['Churn'].value_counts(normalize=True)
+print("Proporção de Churn:\n", churn_counts)
+
+df['Churn'].value_counts().plot(kind='bar', color=['skyblue','salmon'])
+plt.title('Distribuição de Clientes (Ativos vs Evasão)')
+plt.xticks(rotation=0)
+plt.show()
+
+# -------------------------
+# Balanceamento de Classes
+# -------------------------
+X = df_encoded.drop('Churn', axis=1)
+y = df_encoded['Churn']
+
+smote = SMOTE(random_state=42)
+X_bal, y_bal = smote.fit_resample(X, y)
+
+# -------------------------
+# Separação treino/teste
+# -------------------------
+X_train, X_test, y_train, y_test = train_test_split(
+    X_bal, y_bal, test_size=0.3, random_state=42, stratify=y_bal
+)
+
+# -------------------------
+# Modelos
+# -------------------------
+# Regressão Logística
+pipe_log = Pipeline([
+    ('scaler', StandardScaler()),
+    ('clf', LogisticRegression(max_iter=1000, class_weight='balanced', random_state=42))
+])
+pipe_log.fit(X_train, y_train)
+y_pred_log = pipe_log.predict(X_test)
+
+# Random Forest
+rf = RandomForestClassifier(random_state=42, class_weight='balanced')
+rf.fit(X_train, y_train)
+y_pred_rf = rf.predict(X_test)
+
+# -------------------------
+# Função de Avaliação
+# -------------------------
+def avaliar_modelo(nome, y_true, y_pred):
+    print(f"--- {nome} ---")
+    print("Acurácia:", accuracy_score(y_true, y_pred))
+    print("Precisão:", precision_score(y_true, y_pred))
+    print("Recall:", recall_score(y_true, y_pred))
+    print("F1-score:", f1_score(y_true, y_pred))
+    print("\nMatriz de Confusão:\n", confusion_matrix(y_true, y_pred))
+    print("\nRelatório de Classificação:\n", classification_report(y_true, y_pred))
+    print("\n")
+
+avaliar_modelo("Regressão Logística", y_test, y_pred_log)
+avaliar_modelo("Random Forest", y_test, y_pred_rf)
+
+# -------------------------
+# Importância das Variáveis
+# -------------------------
+# Regressão Logística
+coefs = pipe_log.named_steps['clf'].coef_[0]
+coef_df = pd.DataFrame({'feature': X_train.columns, 'coeficiente': coefs})
+coef_df['abs_coef'] = np.abs(coef_df['coeficiente'])
+coef_df.sort_values('abs_coef', ascending=False, inplace=True)
+print("Top 10 Coeficientes - Regressão Logística:\n", coef_df.head(10))
+
+# Random Forest
+importances = rf.feature_importances_
+rf_df = pd.DataFrame({'feature': X_train.columns, 'importancia': importances}).sort_values('importancia', ascending=False)
+print("Top 10 Importância - Random Forest:\n", rf_df.head(10))
+
+# Gráfico Random Forest
+plt.figure(figsize=(10,6))
+sns.barplot(x='importancia', y='feature', data=rf_df.head(10), palette="viridis")
+plt.title("Top 10 Variáveis mais Relevantes - Random Forest")
+plt.show()
+
+# -------------------------
+# Análises Direcionadas (exemplo)
+# -------------------------
+plt.figure(figsize=(10,6))
+sns.boxplot(x="Churn", y="customer_tenure", data=df_encoded, palette="Set2")
+plt.title("Tempo de Contrato x Evasão")
+plt.show()
+
+plt.figure(figsize=(10,6))
+sns.boxplot(x="Churn", y="account_Charges_Total", data=df_encoded, palette="Set2")
+plt.title("Total Gasto x Evasão")
+plt.show()
+
+plt.figure(figsize=(10,6))
+sns.scatterplot(x="customer_tenure", y="account_Charges_Total", hue="Churn", data=df_encoded, alpha=0.5)
+plt.title("Tempo de Contrato x Total Gasto colorido por Evasão")
+plt.show()
